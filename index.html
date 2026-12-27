@@ -543,7 +543,7 @@
 
     // 照明・エアコンの操作: POST /control
     // ヘッダー X-Control-Key が CONTROL_KEY と一致したときだけ実行
-    if (url.pathname === "/control") {
+    if (url.pathname.replace(/^\/+/, "/") === "/control") {
       if (request.method !== "POST") {
         return Response.json(
           { ok: false, error: "method not allowed" },
@@ -1214,11 +1214,17 @@
       var u = new URL(settings.relayUrl);
       u.search = "";
       u.hash = "";
-      u.pathname = u.pathname.replace(/\/+$/, "");
-      if (!/\/control$/.test(u.pathname)) u.pathname += "/control";
+      /* Normalize in a local variable first: assigning an empty pathname
+         to a URL reads back as "/", so appending "/control" to it would
+         produce "//control" when the relay URL ends with a slash. */
+      var base = u.pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "");
+      if (!/\/control$/.test(base)) base += "/control";
+      u.pathname = base;
       return u.toString();
     } catch (e) {
-      return settings.relayUrl.replace(/[?#].*$/, "").replace(/\/+$/, "") + "/control";
+      var raw = settings.relayUrl.replace(/[?#].*$/, "")
+        .replace(/([^:])\/{2,}/g, "$1/").replace(/\/+$/, "");
+      return /\/control$/.test(raw) ? raw : raw + "/control";
     }
   }
   function sendControl(btn) {

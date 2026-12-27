@@ -18,6 +18,8 @@
   - SwitchBot: API は CORS 非対応でシークレットも埋め込めないため、
     設定画面で「中継エンドポイントURL」を登録し、そこから
     JSON { "temperature": 21.5, "humidity": 45 } を取得して表示します。
+    照明・エアコンの操作は中継の /control へ操作キー（合言葉）付きで POST します。
+    ゴミ収集（川口4丁目・地区2）の今日・明日の品目も表示します。
     中継の作り方（Cloudflare Workers のサンプル）は設定画面内にあります。
   - 設定と室温履歴はこの端末のブラウザ内（localStorage）に保存されます。
 -->
@@ -89,6 +91,16 @@
   .clock .colon { font-weight: 200; color: var(--dim); }
   /* Seconds: large, at the bottom-right of HH:MM, never wrapping below. */
   .clock .sec { margin-left: 0.18em; font-weight: 300; color: var(--dim); font-size: 0.6em; }
+  /* ---- Garbage collection (Kawaguchi 4-chome, area 2) ---- */
+  .garbage { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+  .g-chip {
+    display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px;
+    background: var(--surface-2); border-radius: 10px; padding: 6px 12px; font-size: 0.95rem;
+  }
+  .g-chip .g-when { color: var(--sky); white-space: nowrap; }
+  .g-chip strong { font-weight: 600; }
+  .g-chip strong.none { color: var(--dim); font-weight: 400; }
+  .garbage-note { font-size: 0.72rem; color: var(--dim); }
   .details { margin-top: auto; padding-top: 12px; }
   .details-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .cell { background: var(--surface-2); border-radius: 12px; padding: 6px 12px; min-width: 0; }
@@ -216,6 +228,8 @@
     html.layout-pro .chart svg { height: 56px; }
     html.layout-pro .hours .bar { min-height: 20px; }
     html.layout-pro .details { padding-top: 8px; }
+    html.layout-pro .garbage { margin-top: 8px; }
+    html.layout-pro .g-chip { padding: 4px 10px; font-size: 0.9rem; }
     html.layout-pro .week { padding-top: 6px; }
   }
 
@@ -254,8 +268,11 @@
     .unconnected { padding: 6px 0 0; }
     .unconnected .pill-btn { margin-top: 10px; }
     .room-foot { padding-top: 6px; }
-    .hourly-head { align-items: center; flex-wrap: wrap; }
-    .hourly-tools { flex-wrap: wrap; }
+    .hourly-head { align-items: center; flex-wrap: nowrap; }
+    .hourly-head h2 { display: none; }
+    .hourly-tools { flex-wrap: nowrap; gap: 6px; }
+    .hourly-tools .pill-btn { padding: 5px 9px; font-size: 0.92rem; }
+    .hours .bar { min-height: 18px; }
     .pill-btn { flex: none; }
     .hourly-tools .asof { display: none; }
     .hours .ht { font-size: 0.95rem; }
@@ -278,13 +295,36 @@
   }
   #fs-toast.show { display: block; }
 
-  /* ---- Settings ---- */
-  #settings {
+  /* ---- Settings / SwitchBot controls overlays ---- */
+  #settings, #controls {
     position: fixed; inset: 0; z-index: 10; overflow-y: auto;
     background: rgba(0,0,0,0.6); padding: 16px;
     display: none;
   }
-  #settings.open { display: block; }
+  #settings.open, #controls.open { display: block; }
+  .ctl-status { margin-top: 14px; min-height: 1.6em; line-height: 1.6; color: var(--dim); }
+  .ctl-status.err { color: var(--accent); }
+  .ctl-grid { margin-top: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .ctl-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: var(--surface-2); border-radius: 14px; padding: 10px 12px 10px 16px; min-width: 0;
+  }
+  .ctl-name { display: inline-flex; align-items: center; gap: 8px; font-size: 1.05rem; min-width: 0; }
+  .ctl-name svg { color: var(--accent); }
+  .ctl-pair { display: inline-flex; gap: 6px; flex: none; }
+  .ctl-pair button {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 999px;
+    padding: 6px 16px; font-size: 0.95rem; min-height: 40px; min-width: 64px;
+  }
+  .ctl-pair button:active { opacity: 0.75; }
+  .ctl-pair button[disabled] { opacity: 0.5; }
+  .ctl-pair button.sent { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  @media (max-width: 699px) {
+    .ctl-grid { grid-template-columns: 1fr; }
+    .garbage { margin-top: 8px; gap: 4px 6px; }
+    .g-chip { padding: 4px 9px; font-size: 0.82rem; border-radius: 8px; }
+    .garbage-note { font-size: 0.66rem; }
+  }
   .sheet {
     max-width: 680px; margin: 24px auto;
     background: var(--surface); border-radius: var(--radius); padding: 24px;
@@ -300,7 +340,7 @@
   .sheet .desc { margin-top: 8px; line-height: 1.7; color: var(--dim); }
   .sheet code { background: var(--surface-2); border-radius: 6px; padding: 1px 6px; font-size: 0.92em; }
   .field { display: grid; gap: 6px; margin-top: 16px; }
-  .field input[type="url"], .field input[type="time"] {
+  .field input[type="url"], .field input[type="password"], .field input[type="time"] {
     width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 12px;
     padding: 10px 16px; font-size: 1rem; min-height: 44px;
   }
@@ -352,13 +392,15 @@
           <p class="date" id="date">—</p>
           <p class="clock" id="clock" aria-label="現在時刻"><span id="clock-hm">-:--</span><span class="sec" id="clock-sec">--</span></p>
         </div>
+        <section class="garbage" id="garbage" aria-label="ゴミ収集（川口4丁目・地区2）"></section>
         <section class="details" aria-label="川口市の天気詳細">
           <div class="details-grid" id="details-grid"></div>
           <p class="details-note" id="details-note"></p>
         </section>
         <div class="clock-actions">
           <span class="asof" id="clock-asof">取得中…</span>
-          <span style="display:flex;gap:8px">
+          <span style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="pill-btn" data-act="controls" aria-label="照明とエアコンの操作を開く"><span data-icon="bulb"></span>操作</button>
             <button type="button" class="pill-btn" data-act="refresh" aria-label="今すぐ更新"><span data-icon="refresh"></span>更新</button>
             <button type="button" class="pill-btn" data-act="settings" aria-label="設定を開く"><span data-icon="settings"></span>設定</button>
             <button type="button" class="pill-btn" data-act="fullscreen" aria-label="全画面表示にする"><span data-icon="expand"></span><span class="fs-label">全画面</span></button>
@@ -393,6 +435,7 @@
         <h2>これからの12時間</h2>
         <div class="hourly-tools">
           <span class="asof" id="hourly-asof">Open-Meteo</span>
+          <button type="button" class="pill-btn" data-act="controls" aria-label="照明とエアコンの操作を開く"><span data-icon="bulb"></span>操作</button>
           <button type="button" class="pill-btn" data-act="refresh" aria-label="今すぐ更新"><span data-icon="refresh"></span>更新</button>
           <button type="button" class="pill-btn" data-act="settings" aria-label="設定を開く"><span data-icon="settings"></span>設定</button>
           <button type="button" class="pill-btn" data-act="fullscreen" aria-label="全画面表示にする"><span data-icon="expand"></span><span class="fs-label">全画面</span></button>
@@ -405,6 +448,20 @@
 
 <p id="fs-toast" role="status"></p>
 
+<div id="controls" role="dialog" aria-modal="true" aria-label="SwitchBot操作">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h2>照明・エアコン操作</h2>
+      <button type="button" class="icon-btn" id="controls-close" aria-label="操作を閉じる"><span data-icon="x"></span></button>
+    </div>
+    <p class="ctl-status" id="ctl-status" role="status" aria-live="polite"></p>
+    <div class="ctl-grid" id="ctl-grid"></div>
+    <div class="btn-row">
+      <button type="button" class="pill-btn" id="controls-settings"><span data-icon="settings"></span>設定（操作キー）</button>
+    </div>
+  </div>
+</div>
+
 <div id="settings" role="dialog" aria-modal="true" aria-label="設定">
   <div class="sheet">
     <div class="sheet-head">
@@ -414,18 +471,24 @@
     <p class="notice" id="notice" role="status"></p>
 
     <section aria-label="SwitchBot接続">
-      <h3>SwitchBot 室温（中継エンドポイント）</h3>
+      <h3>SwitchBot 室温・操作（中継エンドポイント）</h3>
       <p class="desc">
         SwitchBot API はブラウザから直接呼べず（CORS非対応）、トークンとシークレットをHTMLに書くと公開されてしまいます。
         そのため、このページは「中継エンドポイント」から室温・湿度のJSONだけを受け取ります。
         中継が <code>{"temperature": 21.5, "humidity": 45}</code> の形式で返すURLを登録してください
         （<code>battery</code> があれば併せて表示します）。
-        室温の取得元は温湿度計とハブ2から選べます。URLと取得元の選択はこの端末のブラウザ内にだけ保存されます。
+        室温の取得元は温湿度計とハブ2から選べます。
+        照明・エアコンの操作は、中継URLの <code>/control</code> へ操作キー（合言葉）付きで送信します。
+        URL・取得元の選択・操作キーはこの端末のブラウザ内にだけ保存されます。
       </p>
       <form id="relay-form">
         <label class="field">中継エンドポイントURL
           <input type="url" id="relay-url" placeholder="https://example.workers.dev/" autocomplete="off" inputmode="url" />
         </label>
+        <label class="field">操作キー（合言葉）
+          <input type="password" id="control-key" placeholder="中継Workerの CONTROL_KEY と同じ合言葉" autocomplete="off" />
+        </label>
+        <p class="desc">照明・エアコンを操作するときに使います。未入力のときは操作ボタンから送信しません。</p>
         <div class="field"><span>室温の取得元</span>
           <div class="device-modes" role="group" aria-label="室温の取得元" id="device-modes">
             <button type="button" data-device="meter">温湿度計</button>
@@ -441,39 +504,111 @@
         <summary>中継の作り方（Cloudflare Workers 無料枠の例）</summary>
         <p class="desc">
           Cloudflare Workers に下のコードを貼り、環境変数（シークレット）に
-          <code>SWITCHBOT_TOKEN</code>・<code>SWITCHBOT_SECRET</code>・<code>SWITCHBOT_DEVICE_ID</code>（温湿度計）・<code>SWITCHBOT_HUB2_DEVICE_ID</code>（ハブ2）の4つを登録してください。
+          <code>SWITCHBOT_TOKEN</code>・<code>SWITCHBOT_SECRET</code>・<code>SWITCHBOT_DEVICE_ID</code>（温湿度計）・<code>SWITCHBOT_HUB2_DEVICE_ID</code>（ハブ2）・<code>CONTROL_KEY</code>（操作の合言葉、自分で決めた文字列）の5つを登録してください。
           トークンとシークレットは SwitchBotアプリの「プロフィール → 設定 → アプリバージョンを10回タップ → 開発者向けオプション」で確認できます。
           デバイスIDは <code>GET https://api.switch-bot.com/v1.1/devices</code> の応答で、温湿度計とハブ2それぞれの <code>deviceId</code> を確認してください。
           このページは取得元に応じて中継URLに <code>?device=meter</code>（温湿度計）または <code>?device=hub2</code>（ハブ2）を付けて呼び分けます。
+          照明・エアコンの操作は中継URLの <code>/control</code> に <code>POST</code> し、ヘッダー <code>X-Control-Key</code> が <code>CONTROL_KEY</code> と一致したときだけ実行されます。
+          上の「操作キー（合言葉）」欄には <code>CONTROL_KEY</code> と同じ文字列を入れてください（合言葉を知る人だけが操作できます）。
           デプロイ後に発行される <code>https://〜.workers.dev/</code> のURLを上の欄に登録します。
         </p>
         <pre id="worker-code">export default {
   async fetch(request, env) {
-    const t = Date.now().toString();
-    const nonce = crypto.randomUUID();
-    const key = await crypto.subtle.importKey(
-      "raw", new TextEncoder().encode(env.SWITCHBOT_SECRET),
-      { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-    const sig = await crypto.subtle.sign(
-      "HMAC", key,
-      new TextEncoder().encode(env.SWITCHBOT_TOKEN + t + nonce));
-    const sign = btoa(String.fromCharCode(...new Uint8Array(sig)));
+    const cors = {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, X-Control-Key",
+    };
+    if (request.method === "OPTIONS") {
+      return new Response(null, { headers: cors });
+    }
+
+    async function signedHeaders() {
+      const t = Date.now().toString();
+      const nonce = crypto.randomUUID();
+      const key = await crypto.subtle.importKey(
+        "raw", new TextEncoder().encode(env.SWITCHBOT_SECRET),
+        { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+      const sig = await crypto.subtle.sign(
+        "HMAC", key,
+        new TextEncoder().encode(env.SWITCHBOT_TOKEN + t + nonce));
+      const sign = btoa(String.fromCharCode(...new Uint8Array(sig)));
+      return {
+        Authorization: env.SWITCHBOT_TOKEN,
+        sign: sign, t: t, nonce: nonce,
+      };
+    }
+
+    const url = new URL(request.url);
+
+    // 照明・エアコンの操作: POST /control
+    // ヘッダー X-Control-Key が CONTROL_KEY と一致したときだけ実行
+    if (url.pathname === "/control") {
+      if (request.method !== "POST") {
+        return Response.json(
+          { ok: false, error: "method not allowed" },
+          { status: 405, headers: cors });
+      }
+      if (!env.CONTROL_KEY ||
+          request.headers.get("X-Control-Key") !== env.CONTROL_KEY) {
+        return Response.json(
+          { ok: false, error: "unauthorized" },
+          { status: 401, headers: cors });
+      }
+      const targets = {
+        living: "CAE877DEA40B",       // リビング照明
+        ceiling15: "D169BD2A8515",    // シーリング15
+        ceiling69: "E55C54823469",    // シーリング69
+        floor: "90E5B10B0446",        // フロアライト
+        kitchenFront: "94A990781B6E", // キッチン手前
+        kitchenBack: "84FCE6B473DE",  // キッチン奥
+        washroom: "14C19FA74D8A",     // 洗面所
+        sink: "14C19FAC6E6A",         // シンク上
+        toilet: "14C19FAE7DB6",       // トイレ
+        wic: "70AF092FF5CE",          // WIC
+        ac: "02-202612201706-57630528", // エアコン
+      };
+      let body;
+      try { body = await request.json(); } catch (e) { body = {}; }
+      const deviceId = targets[body.target];
+      if (!deviceId || (body.command !== "on" &amp;&amp; body.command !== "off")) {
+        return Response.json(
+          { ok: false, error: "bad request" },
+          { status: 400, headers: cors });
+      }
+      const headers = await signedHeaders();
+      headers["Content-Type"] = "application/json";
+      const res = await fetch(
+        "https://api.switch-bot.com/v1.1/devices/" +
+          deviceId + "/commands",
+        { method: "POST", headers: headers,
+          body: JSON.stringify({
+            command: body.command === "on" ? "turnOn" : "turnOff",
+            parameter: "default",
+            commandType: "command",
+          }) });
+      const data = await res.json().catch(() =&gt; ({}));
+      const ok = res.ok &amp;&amp; data.statusCode === 100;
+      return Response.json(
+        { ok: ok },
+        { status: ok ? 200 : 502, headers: cors });
+    }
+
+    // 室温・湿度の取得: GET /?device=meter|hub2
     const deviceId =
-      new URL(request.url).searchParams.get("device") === "hub2"
+      url.searchParams.get("device") === "hub2"
         ? env.SWITCHBOT_HUB2_DEVICE_ID
         : env.SWITCHBOT_DEVICE_ID;
     const res = await fetch(
       "https://api.switch-bot.com/v1.1/devices/" +
         deviceId + "/status",
-      { headers: {
-          Authorization: env.SWITCHBOT_TOKEN,
-          sign: sign, t: t, nonce: nonce } });
+      { headers: await signedHeaders() });
     const data = await res.json();
     const b = data.body || {};
     return Response.json(
       { temperature: b.temperature, humidity: b.humidity,
         battery: b.battery },
-      { headers: { "Access-Control-Allow-Origin": "*" } });
+      { headers: cors });
   }
 };</pre>
         <div class="btn-row">
@@ -560,7 +695,8 @@
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
     expand: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
-    shrink: '<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>'
+    shrink: '<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>',
+    bulb: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5A5.99 5.99 0 0 0 12 3a6 6 0 0 0-4 10.5c.8.8 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>'
   };
   function icon(name, size) {
     size = size || 18;
@@ -600,11 +736,12 @@
   var SETTINGS_KEY = "ipad-dashboard-settings-v1";
   var HISTORY_KEY = "ipad-dashboard-room-history-v2";
   var LEGACY_HISTORY_KEY = "ipad-dashboard-room-history-v1";
-  var settings = { relayUrl: "", deviceSource: "meter", layoutMode: "auto", dimMode: "auto", dimStart: "22:00", dimEnd: "06:00" };
+  var settings = { relayUrl: "", controlKey: "", deviceSource: "meter", layoutMode: "auto", dimMode: "auto", dimStart: "22:00", dimEnd: "06:00" };
   try {
     var saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null");
     if (saved && typeof saved === "object") {
       if (typeof saved.relayUrl === "string") settings.relayUrl = saved.relayUrl;
+      if (typeof saved.controlKey === "string") settings.controlKey = saved.controlKey;
       if (saved.deviceSource === "meter" || saved.deviceSource === "hub2") settings.deviceSource = saved.deviceSource;
       if (["auto", "pro", "mini"].indexOf(saved.layoutMode) >= 0) settings.layoutMode = saved.layoutMode;
       if (["auto", "custom", "always", "never"].indexOf(saved.dimMode) >= 0) settings.dimMode = saved.dimMode;
@@ -642,7 +779,7 @@
   var WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
   var tokyoFormat = new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Tokyo", hourCycle: "h23",
-    month: "numeric", day: "numeric",
+    year: "numeric", month: "numeric", day: "numeric",
     hour: "numeric", minute: "numeric", second: "numeric", weekday: "short"
   });
   function tokyoTime(date) {
@@ -650,7 +787,7 @@
     tokyoFormat.formatToParts(date).forEach(function (p) { parts[p.type] = p.value; });
     var wi = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.weekday);
     return {
-      month: Number(parts.month), day: Number(parts.day),
+      year: Number(parts.year), month: Number(parts.month), day: Number(parts.day),
       weekday: WEEKDAYS[Math.max(wi, 0)],
       hour: Number(parts.hour) % 24, minute: Number(parts.minute), second: Number(parts.second)
     };
@@ -663,6 +800,7 @@
   var el = function (id) { return document.getElementById(id); };
   var wakeUntil = 0;
   var settingsOpen = false;
+  var controlsOpen = false;
 
   function inDimWindow(start, end, t) {
     var toMin = function (s) { var a = s.split(":"); return Number(a[0]) * 60 + Number(a[1]); };
@@ -670,12 +808,49 @@
     return s < e ? (now >= s && now < e) : (now >= s || now < e);
   }
   function isDimmed(now) {
-    if (settingsOpen || now.getTime() <= wakeUntil) return false;
+    if (settingsOpen || controlsOpen || now.getTime() <= wakeUntil) return false;
     var t = tokyoTime(now);
     if (settings.dimMode === "always") return true;
     if (settings.dimMode === "auto") return inDimWindow("22:00", "06:00", t);
     if (settings.dimMode === "custom") return inDimWindow(settings.dimStart, settings.dimEnd, t);
     return false;
+  }
+  /* ---------- Garbage collection (Kawaguchi 4-chome, area 2) ----------
+     General/hazardous Tue+Fri, plastic Wed, bottles/cans 1st+3rd Mon,
+     metal/paper cartons 2nd+4th Tue, PET bottles/textiles 2nd+4th Mon.
+     "Nth weekday" = ceil(day-of-month / 7). Year-end/New Year and other
+     exception days are not handled (noted next to the display). */
+  function garbageItems(utcDate) {
+    var dow = utcDate.getUTCDay();
+    var nth = Math.ceil(utcDate.getUTCDate() / 7);
+    var items = [];
+    if (dow === 2 || dow === 5) items.push("一般ごみ・有害ごみ");
+    if (dow === 3) items.push("プラスチック製容器包装");
+    if (dow === 1 && (nth === 1 || nth === 3)) items.push("びん・飲料かん");
+    if (dow === 2 && (nth === 2 || nth === 4)) items.push("金属類・紙パック");
+    if (dow === 1 && (nth === 2 || nth === 4)) items.push("ペットボトル・繊維類");
+    return items;
+  }
+  var garbageKey = "";
+  function renderGarbage(t) {
+    var key = t.year + "-" + t.month + "-" + t.day;
+    if (key === garbageKey) return;
+    garbageKey = key;
+    var base = Date.UTC(t.year, t.month - 1, t.day);
+    var html = "";
+    for (var offset = 0; offset <= 1; offset++) {
+      var d = new Date(base + offset * 86400000);
+      var items = garbageItems(d);
+      html += '<span class="g-chip"><span class="g-when">' +
+        (offset === 0 ? "今日" : "明日") + " " + (d.getUTCMonth() + 1) + "/" + d.getUTCDate() +
+        "（" + WEEKDAYS[d.getUTCDay()] + "）</span>" +
+        (items.length
+          ? "<strong>" + items.join("、") + "</strong>"
+          : '<strong class="none">収集なし</strong>') +
+        "</span>";
+    }
+    html += '<span class="garbage-note">ゴミ収集（川口4丁目・地区2）／年末年始など例外日は未対応</span>';
+    el("garbage").innerHTML = html;
   }
   function tickClock() {
     var now = new Date();
@@ -684,6 +859,7 @@
     el("clock-hm").innerHTML = t.hour + '<span class="colon">:</span>' + String(t.minute).padStart(2, "0");
     el("clock-sec").textContent = String(t.second).padStart(2, "0");
     el("clock").setAttribute("aria-label", "現在時刻 " + t.hour + "時" + t.minute + "分");
+    renderGarbage(t);
     el("dimwrap").classList.toggle("dimmed", isDimmed(now));
   }
 
@@ -999,6 +1175,127 @@
     }, 2500);
   });
 
+  /* ---------- SwitchBot controls (lights + air conditioner) ----------
+     POST {relay}/control with header X-Control-Key and JSON
+     {"target":"living","command":"on"}; the relay answers {"ok":true}.
+     Without a control key (or relay URL) nothing is sent. */
+  var CONTROL_TARGETS = [
+    ["living", "リビング照明"], ["ceiling15", "シーリング15"],
+    ["ceiling69", "シーリング69"], ["floor", "フロアライト"],
+    ["kitchenFront", "キッチン手前"], ["kitchenBack", "キッチン奥"],
+    ["washroom", "洗面所"], ["sink", "シンク上"],
+    ["toilet", "トイレ"], ["wic", "WIC"],
+    ["ac", "エアコン"]
+  ];
+  function controlLabel(target) {
+    for (var i = 0; i < CONTROL_TARGETS.length; i++) {
+      if (CONTROL_TARGETS[i][0] === target) return CONTROL_TARGETS[i][1];
+    }
+    return target;
+  }
+  function setControlStatus(msg, isError) {
+    var s = el("ctl-status");
+    s.textContent = msg || "";
+    s.classList.toggle("err", !!isError);
+  }
+  el("ctl-grid").innerHTML = CONTROL_TARGETS.map(function (t) {
+    return '<div class="ctl-item"><span class="ctl-name">' +
+      icon(t[0] === "ac" ? "wind" : "bulb", 20) + t[1] + "</span>" +
+      '<span class="ctl-pair">' +
+      '<button type="button" data-target="' + t[0] + '" data-command="on" aria-label="' + t[1] + 'をオンにする">オン</button>' +
+      '<button type="button" data-target="' + t[0] + '" data-command="off" aria-label="' + t[1] + 'をオフにする">オフ</button>' +
+      "</span></div>";
+  }).join("");
+  function controlUrl() {
+    try {
+      var u = new URL(settings.relayUrl);
+      u.search = "";
+      u.hash = "";
+      u.pathname = u.pathname.replace(/\/+$/, "");
+      if (!/\/control$/.test(u.pathname)) u.pathname += "/control";
+      return u.toString();
+    } catch (e) {
+      return settings.relayUrl.replace(/[?#].*$/, "").replace(/\/+$/, "") + "/control";
+    }
+  }
+  function sendControl(btn) {
+    var target = btn.getAttribute("data-target");
+    var command = btn.getAttribute("data-command");
+    var label = controlLabel(target);
+    var action = command === "on" ? "オン" : "オフ";
+    if (!settings.relayUrl) {
+      setControlStatus("中継エンドポイントURLが未設定です。設定画面で登録してください。", true);
+      return;
+    }
+    if (!settings.controlKey) {
+      setControlStatus("操作キー（合言葉）が未入力のため送信しません。設定画面で操作キーを入力してください。", true);
+      return;
+    }
+    var pair = btn.parentNode.querySelectorAll("button");
+    var original = btn.textContent;
+    pair.forEach(function (b) { b.disabled = true; });
+    btn.textContent = "送信中…";
+    setControlStatus(label + "を" + action + "にしています…", false);
+    fetch(controlUrl(), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Control-Key": settings.controlKey
+      },
+      body: JSON.stringify({ target: target, command: command })
+    })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (data) {
+          if (!r.ok || !data || data.ok !== true) {
+            throw new Error("HTTP " + r.status);
+          }
+        });
+      })
+      .then(function () {
+        setControlStatus(label + "を" + action + "にしました。", false);
+        btn.classList.add("sent");
+        setTimeout(function () { btn.classList.remove("sent"); }, 1500);
+      })
+      .catch(function (err) {
+        setControlStatus(label + "を" + action + "にできませんでした（" +
+          (err && err.message ? err.message : "通信エラー") +
+          "）。中継Workerの /control と操作キーを確認してください。", true);
+      })
+      .then(function () {
+        pair.forEach(function (b) { b.disabled = false; });
+        btn.textContent = original;
+      });
+  }
+  el("ctl-grid").addEventListener("click", function (e) {
+    var btn = e.target.closest ? e.target.closest("button[data-target]") : null;
+    if (btn && !btn.disabled) sendControl(btn);
+  });
+  function openControls() {
+    controlsOpen = true;
+    if (!settings.relayUrl) {
+      setControlStatus("中継エンドポイントURLが未設定です。設定画面で登録してください。", true);
+    } else if (!settings.controlKey) {
+      setControlStatus("操作キー（合言葉）が未入力です。設定画面で入力すると操作できます。", true);
+    } else if (!el("ctl-status").textContent) {
+      setControlStatus("オン／オフを押すと、その照明・エアコンに送信します。", false);
+    }
+    el("controls").classList.add("open");
+    tickClock();
+  }
+  function closeControls() {
+    controlsOpen = false;
+    el("controls").classList.remove("open");
+    tickClock();
+  }
+  el("controls-close").addEventListener("click", closeControls);
+  el("controls").addEventListener("click", function (e) {
+    if (e.target === el("controls")) closeControls();
+  });
+  el("controls-settings").addEventListener("click", function () {
+    closeControls();
+    openSettings();
+  });
+
   /* ---------- Settings UI ---------- */
   function notice(msg) {
     var n = el("notice");
@@ -1106,6 +1403,7 @@
   function openSettings() {
     settingsOpen = true;
     el("relay-url").value = settings.relayUrl;
+    el("control-key").value = settings.controlKey;
     renderDeviceSettings();
     renderLayoutSettings();
     renderDimSettings();
@@ -1123,8 +1421,17 @@
     if (e.target === el("settings")) closeSettings();
   });
 
+  el("control-key").addEventListener("change", function () {
+    settings.controlKey = el("control-key").value.trim();
+    saveSettings();
+    notice(settings.controlKey
+      ? "操作キーを保存しました。照明・エアコンを操作できます。"
+      : "操作キーを削除しました。操作ボタンからは送信されません。");
+  });
   el("relay-form").addEventListener("submit", function (e) {
     e.preventDefault();
+    settings.controlKey = el("control-key").value.trim();
+    saveSettings();
     var url = el("relay-url").value.trim();
     if (!url) { notice("中継エンドポイントURLを入力してください。"); return; }
     if (!/^https?:\/\//i.test(url)) { notice("URLは https:// から始まる形式で入力してください。"); return; }
@@ -1231,6 +1538,7 @@
     var btn = e.target.closest ? e.target.closest("[data-act]") : null;
     if (!btn) return;
     if (btn.getAttribute("data-act") === "refresh") refreshAll();
+    if (btn.getAttribute("data-act") === "controls") openControls();
     if (btn.getAttribute("data-act") === "settings") openSettings();
     if (btn.getAttribute("data-act") === "fullscreen") toggleFullscreen();
   });

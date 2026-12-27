@@ -588,10 +588,13 @@
             commandType: "command",
           }) });
       const data = await res.json().catch(() =&gt; ({}));
-      const ok = res.ok &amp;&amp; data.statusCode === 100;
+      // 成功・失敗とも HTTP 200 で返し、SwitchBot の statusCode と
+      // message をそのまま含める（ダッシュボードが失敗理由を表示する）。
+      // 操作キーが一致しないときだけ上の 401 になる。
       return Response.json(
-        { ok: ok },
-        { status: ok ? 200 : 502, headers: cors });
+        { ok: res.ok &amp;&amp; data.statusCode === 100,
+          statusCode: data.statusCode, message: data.message },
+        { headers: cors });
     }
 
     // 室温・湿度の取得: GET /?device=meter|hub2
@@ -1246,9 +1249,23 @@
     })
       .then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (data) {
-          if (!r.ok || !data || data.ok !== true) {
-            throw new Error("HTTP " + r.status);
+          if (r.ok && data && data.ok === true) return;
+          /* Surface the relay's / SwitchBot's own statusCode and message
+             verbatim so failures can be told apart (e.g. device offline
+             vs. a rejected command). A 401 means the control key did not
+             match, which is the one case worth naming directly. */
+          var detail;
+          if (r.status === 401) {
+            detail = "操作キーが一致しません（HTTP 401）。設定の操作キーと中継Workerの CONTROL_KEY が同じ文字列か確認してください";
+          } else if (data && data.statusCode != null) {
+            detail = "statusCode " + data.statusCode +
+              (data.message ? ": " + data.message : "");
+          } else if (data && (data.message || data.error)) {
+            detail = "HTTP " + r.status + ": " + (data.message || data.error);
+          } else {
+            detail = "HTTP " + r.status;
           }
+          throw new Error(detail);
         });
       })
       .then(function () {
@@ -1258,8 +1275,7 @@
       })
       .catch(function (err) {
         setControlStatus(label + "を" + action + "にできませんでした（" +
-          (err && err.message ? err.message : "通信エラー") +
-          "）。中継Workerの /control と操作キーを確認してください。", true);
+          (err && err.message ? err.message : "通信エラー") + "）。", true);
       })
       .then(function () {
         pair.forEach(function (b) { b.disabled = false; });

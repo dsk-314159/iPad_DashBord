@@ -279,9 +279,10 @@
     margin-top: 12px; overflow-x: auto; background: var(--bg); border-radius: 10px; padding: 14px;
     font-size: 0.8rem; line-height: 1.55; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
-  .dim-modes { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
-  .dim-modes button { background: var(--surface-2); border-radius: 999px; padding: 8px 20px; font-size: 1rem; min-height: 44px; }
-  .dim-modes button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .dim-modes, .device-modes { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .device-modes { margin-top: 0; }
+  .dim-modes button, .device-modes button { background: var(--surface-2); border-radius: 999px; padding: 8px 20px; font-size: 1rem; min-height: 44px; }
+  .dim-modes button[aria-pressed="true"], .device-modes button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
   .dim-times { margin-top: 16px; display: none; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
   .dim-times.show { display: flex; }
   .dim-times label { display: grid; gap: 6px; }
@@ -356,18 +357,24 @@
     <p class="notice" id="notice" role="status"></p>
 
     <section aria-label="SwitchBot接続">
-      <h3>SwitchBot 温湿度計（中継エンドポイント）</h3>
+      <h3>SwitchBot 室温（中継エンドポイント）</h3>
       <p class="desc">
         SwitchBot API はブラウザから直接呼べず（CORS非対応）、トークンとシークレットをHTMLに書くと公開されてしまいます。
         そのため、このページは「中継エンドポイント」から室温・湿度のJSONだけを受け取ります。
         中継が <code>{"temperature": 21.5, "humidity": 45}</code> の形式で返すURLを登録してください
-        （<code>battery</code> や <code>deviceName</code> があれば併せて表示します）。
-        URLはこの端末のブラウザ内にだけ保存されます。
+        （<code>battery</code> があれば併せて表示します）。
+        室温の取得元は温湿度計とハブ2から選べます。URLと取得元の選択はこの端末のブラウザ内にだけ保存されます。
       </p>
       <form id="relay-form">
         <label class="field">中継エンドポイントURL
           <input type="url" id="relay-url" placeholder="https://example.workers.dev/" autocomplete="off" inputmode="url" />
         </label>
+        <div class="field"><span>室温の取得元</span>
+          <div class="device-modes" role="group" aria-label="室温の取得元" id="device-modes">
+            <button type="button" data-device="meter">温湿度計</button>
+            <button type="button" data-device="hub2">ハブ2</button>
+          </div>
+        </div>
         <div class="btn-row">
           <button type="submit" class="pill-btn primary" id="relay-save">保存して接続テスト</button>
           <button type="button" class="pill-btn" id="relay-clear">接続を解除</button>
@@ -377,9 +384,10 @@
         <summary>中継の作り方（Cloudflare Workers 無料枠の例）</summary>
         <p class="desc">
           Cloudflare Workers に下のコードを貼り、環境変数（シークレット）に
-          <code>SWITCHBOT_TOKEN</code>・<code>SWITCHBOT_SECRET</code>・<code>SWITCHBOT_DEVICE_ID</code> を登録してください。
+          <code>SWITCHBOT_TOKEN</code>・<code>SWITCHBOT_SECRET</code>・<code>SWITCHBOT_DEVICE_ID</code>（温湿度計）・<code>SWITCHBOT_HUB2_DEVICE_ID</code>（ハブ2）の4つを登録してください。
           トークンとシークレットは SwitchBotアプリの「プロフィール → 設定 → アプリバージョンを10回タップ → 開発者向けオプション」で確認できます。
-          デバイスIDは <code>GET https://api.switch-bot.com/v1.1/devices</code> の応答で温湿度計の <code>deviceId</code> を確認してください。
+          デバイスIDは <code>GET https://api.switch-bot.com/v1.1/devices</code> の応答で、温湿度計とハブ2それぞれの <code>deviceId</code> を確認してください。
+          このページは取得元に応じて中継URLに <code>?device=meter</code>（温湿度計）または <code>?device=hub2</code>（ハブ2）を付けて呼び分けます。
           デプロイ後に発行される <code>https://〜.workers.dev/</code> のURLを上の欄に登録します。
         </p>
         <pre id="worker-code">export default {
@@ -393,9 +401,13 @@
       "HMAC", key,
       new TextEncoder().encode(env.SWITCHBOT_TOKEN + t + nonce));
     const sign = btoa(String.fromCharCode(...new Uint8Array(sig)));
+    const deviceId =
+      new URL(request.url).searchParams.get("device") === "hub2"
+        ? env.SWITCHBOT_HUB2_DEVICE_ID
+        : env.SWITCHBOT_DEVICE_ID;
     const res = await fetch(
       "https://api.switch-bot.com/v1.1/devices/" +
-        env.SWITCHBOT_DEVICE_ID + "/status",
+        deviceId + "/status",
       { headers: {
           Authorization: env.SWITCHBOT_TOKEN,
           sign: sign, t: t, nonce: nonce } });
@@ -507,12 +519,14 @@
 
   /* ---------- Settings (this device's browser only) ---------- */
   var SETTINGS_KEY = "ipad-dashboard-settings-v1";
-  var HISTORY_KEY = "ipad-dashboard-room-history-v1";
-  var settings = { relayUrl: "", dimMode: "auto", dimStart: "22:00", dimEnd: "06:00" };
+  var HISTORY_KEY = "ipad-dashboard-room-history-v2";
+  var LEGACY_HISTORY_KEY = "ipad-dashboard-room-history-v1";
+  var settings = { relayUrl: "", deviceSource: "meter", dimMode: "auto", dimStart: "22:00", dimEnd: "06:00" };
   try {
     var saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null");
     if (saved && typeof saved === "object") {
       if (typeof saved.relayUrl === "string") settings.relayUrl = saved.relayUrl;
+      if (saved.deviceSource === "meter" || saved.deviceSource === "hub2") settings.deviceSource = saved.deviceSource;
       if (["auto", "custom", "always", "never"].indexOf(saved.dimMode) >= 0) settings.dimMode = saved.dimMode;
       if (/^\d{2}:\d{2}$/.test(saved.dimStart || "")) settings.dimStart = saved.dimStart;
       if (/^\d{2}:\d{2}$/.test(saved.dimEnd || "")) settings.dimEnd = saved.dimEnd;
@@ -522,16 +536,27 @@
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
   }
 
-  var history = [];
-  try {
-    var h = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
-    if (Array.isArray(h)) history = h.filter(function (p) { return p && isFinite(p.t) && isFinite(p.temp); });
-  } catch (e) {}
-  function saveHistory() {
-    var cutoff = Date.now() - 48 * 3600 * 1000;
-    history = history.filter(function (p) { return p.t >= cutoff; }).slice(-3000);
-    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history)); } catch (e) {}
+  /* 24h history is kept per source so meter and Hub 2 readings never mix.
+     The old single history (v1) was meter-only, so it migrates to "meter". */
+  var histories = { meter: [], hub2: [] };
+  function cleanHistory(h) {
+    return Array.isArray(h) ? h.filter(function (p) { return p && isFinite(p.t) && isFinite(p.temp); }) : [];
   }
+  try {
+    var h2 = JSON.parse(localStorage.getItem(HISTORY_KEY) || "null");
+    if (h2 && typeof h2 === "object") {
+      histories.meter = cleanHistory(h2.meter);
+      histories.hub2 = cleanHistory(h2.hub2);
+    } else {
+      histories.meter = cleanHistory(JSON.parse(localStorage.getItem(LEGACY_HISTORY_KEY) || "[]"));
+    }
+  } catch (e) {}
+  function saveHistory(source) {
+    var cutoff = Date.now() - 48 * 3600 * 1000;
+    histories[source] = histories[source].filter(function (p) { return p.t >= cutoff; }).slice(-3000);
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(histories)); } catch (e) {}
+  }
+  function deviceLabel(source) { return source === "hub2" ? "ハブ2" : "温湿度計"; }
 
   /* ---------- Tokyo clock ---------- */
   var WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -747,7 +772,7 @@
 
   function chartHtml() {
     var cutoff = Date.now() - 24 * 3600 * 1000;
-    var pts = history.filter(function (p) { return p.t >= cutoff; });
+    var pts = histories[settings.deviceSource].filter(function (p) { return p.t >= cutoff; });
     if (pts.length < 3) {
       return '<p style="margin-top:14px;color:var(--dim)">24時間グラフはデータ蓄積中です（表示中は1分ごとに記録します）。</p>';
     }
@@ -796,7 +821,7 @@
 
   function renderRoom() {
     var body = el("room-body");
-    el("room-device").textContent = room && room.deviceName ? "・" + room.deviceName : "";
+    el("room-device").textContent = "・" + deviceLabel(settings.deviceSource);
     if (!settings.relayUrl) {
       body.innerHTML =
         '<div class="unconnected"><p class="big">未接続</p>' +
@@ -823,13 +848,30 @@
     el("room-asof").textContent = "";
   }
 
+  var roomRequestSeq = 0;
+  function relayRequestUrl() {
+    var url = settings.relayUrl, hash = "";
+    var hashAt = url.indexOf("#");
+    if (hashAt >= 0) { hash = url.slice(hashAt); url = url.slice(0, hashAt); }
+    var qAt = url.indexOf("?");
+    if (qAt >= 0) {
+      var params = url.slice(qAt + 1).split("&").filter(function (kv) {
+        return kv && kv.split("=")[0] !== "device";
+      });
+      url = url.slice(0, qAt) + (params.length ? "?" + params.join("&") : "");
+    }
+    return url + (url.indexOf("?") >= 0 ? "&" : "?") + "device=" + settings.deviceSource + hash;
+  }
   function fetchRoom() {
     if (!settings.relayUrl) { renderRoom(); return Promise.resolve(false); }
+    var source = settings.deviceSource;
+    var seq = ++roomRequestSeq;
     roomLoading = true;
     if (!room) renderRoom();
-    return fetch(settings.relayUrl, { cache: "no-store" })
+    return fetch(relayRequestUrl(), { cache: "no-store" })
       .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(function (data) {
+        if (seq !== roomRequestSeq) return false; /* superseded by a source switch */
         var b = (data && data.body) || data || {};
         var temp = Number(b.temperature);
         if (!isFinite(temp)) throw new Error("temperature がありません");
@@ -841,16 +883,18 @@
           asOf: Date.now()
         };
         roomError = null;
-        var lastPt = history[history.length - 1];
+        var hist = histories[source];
+        var lastPt = hist[hist.length - 1];
         if (!lastPt || room.asOf - lastPt.t >= 50 * 1000) {
-          history.push({ t: room.asOf, temp: room.temperature, hum: room.humidity });
-          saveHistory();
+          hist.push({ t: room.asOf, temp: room.temperature, hum: room.humidity });
+          saveHistory(source);
         }
         roomLoading = false;
         renderRoom();
         return true;
       })
       .catch(function (err) {
+        if (seq !== roomRequestSeq) return false;
         roomLoading = false;
         roomError = room
           ? "中継エンドポイントから更新できませんでした（前回の値を表示中）。"
@@ -890,9 +934,15 @@
     el("dim-start").value = settings.dimStart;
     el("dim-end").value = settings.dimEnd;
   }
+  function renderDeviceSettings() {
+    document.querySelectorAll("#device-modes button").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-device") === settings.deviceSource ? "true" : "false");
+    });
+  }
   function openSettings() {
     settingsOpen = true;
     el("relay-url").value = settings.relayUrl;
+    renderDeviceSettings();
     renderDimSettings();
     el("settings").classList.add("open");
     tickClock();
@@ -919,13 +969,37 @@
     notice("接続テスト中…");
     fetchRoom().then(function (ok) {
       notice(ok
-        ? "接続しました。リビングの温度と湿度を表示します。"
+        ? "接続しました。" + deviceLabel(settings.deviceSource) + "の温度と湿度を表示します。"
         : "保存しましたが、まだ取得できていません。中継側のURL・応答（CORS許可を含む）を確認してください。");
+    });
+  });
+  document.querySelectorAll("#device-modes button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var source = b.getAttribute("data-device");
+      if (source === settings.deviceSource) return;
+      settings.deviceSource = source;
+      saveSettings();
+      renderDeviceSettings();
+      roomRequestSeq++; /* drop any in-flight reading from the other source */
+      room = null; roomError = null; roomLoading = false;
+      renderRoom();
+      if (!settings.relayUrl) {
+        notice("取得元を" + deviceLabel(source) + "に設定しました。中継エンドポイントURLを登録すると表示されます。");
+        return;
+      }
+      notice("取得元を" + deviceLabel(source) + "に切り替えました。取得中…");
+      fetchRoom().then(function (ok) {
+        notice(ok
+          ? "取得元を" + deviceLabel(source) + "に切り替えました。"
+          : "取得元を" + deviceLabel(source) + "に切り替えましたが、まだ取得できていません。中継側のシークレット（" +
+            (source === "hub2" ? "SWITCHBOT_HUB2_DEVICE_ID" : "SWITCHBOT_DEVICE_ID") + "）と応答を確認してください。");
+      });
     });
   });
   el("relay-clear").addEventListener("click", function () {
     settings.relayUrl = "";
     saveSettings();
+    roomRequestSeq++; roomLoading = false;
     el("relay-url").value = "";
     room = null; roomError = null;
     renderRoom();

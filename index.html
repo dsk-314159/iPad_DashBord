@@ -76,6 +76,10 @@
 
   /* ---- Clock ---- */
   .date { color: var(--dim); line-height: 1.15; font-size: clamp(1.4rem, 7cqw, 3rem); }
+  /* iPad Safari overlays its fullscreen-exit × at the top-left, on top of
+     the date; indent the date while fullscreen so they never overlap.
+     Normal (non-fullscreen) layout is unchanged. */
+  html.is-fullscreen .date { padding-left: 52px; }
   .clock {
     margin-top: 2px;
     display: flex; flex-wrap: nowrap; align-items: baseline; white-space: nowrap;
@@ -1067,6 +1071,7 @@
   }
   function renderFullscreenButtons() {
     var fs = isFullscreen();
+    document.documentElement.classList.toggle("is-fullscreen", fs);
     document.querySelectorAll('[data-act="fullscreen"]').forEach(function (b) {
       b.setAttribute("aria-label", fs ? "全画面表示を解除する" : "全画面表示にする");
       var ic = b.querySelector("[data-icon]");
